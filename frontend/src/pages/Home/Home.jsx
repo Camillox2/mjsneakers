@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { findBySlug, shopPath } from '../../lib/catalogPath'
 import { SearchContext } from '../../App'
 import { GRID_SAMPLES, SAMPLE_PRODUCTS } from '../../data/drops'
 import { mergeBrands, orbitBrands, sameBrand } from '../../data/brands'
@@ -24,10 +25,12 @@ import styles from './Home.module.css'
 export default function Home() {
   const [selectedProduct, setSelectedProduct] = useState(null)
   const [apiBrands, setApiBrands] = useState([])
-  const [brand, setBrand] = useState(null)
   const [shopStatus, setShopStatus] = useState({ samples: false, count: 0 })
+  const [brandsReady, setBrandsReady] = useState(false)
   const { searchProduct, setSearchProduct } = useContext(SearchContext)
   const shopRef = useRef(null)
+  const navigate = useNavigate()
+  const { brandSlug: brandSlugParam, categorySlug: categorySlugParam } = useParams()
   // busca vinda do header (Enter ou "Ver todos"): /?busca=termo#vitrine
   const [params, setParams] = useSearchParams()
   const search = (params.get('busca') || '').trim().slice(0, 100)
@@ -50,6 +53,7 @@ export default function Home() {
     cachedGet('/brands', { ttl: TTL.config, persist: true })
       .then((data) => Array.isArray(data) && setApiBrands(data))
       .catch(() => {})
+      .finally(() => setBrandsReady(true))
   }, [])
 
   // marcas do backend; na vitrine de amostras, a lista da loja + a marca das amostras
@@ -57,6 +61,40 @@ export default function Home() {
     const sampleNames = shopStatus.samples ? [...new Set(GRID_SAMPLES.map((p) => p.brand_name))] : []
     return mergeBrands(apiBrands, sampleNames)
   }, [apiBrands, shopStatus.samples])
+
+  // marca da barra de endereço; espera o pedido das marcas para não filtrar no vazio
+  const brandPending = Boolean(brandSlugParam) && !brandsReady
+  const brand = useMemo(() => {
+    if (!brandSlugParam) return null
+    if (!brands.length) return null
+    return findBySlug(brands, brandSlugParam)
+  }, [brandSlugParam, brands])
+
+  // slug informal (nike-dunk, nike) vira o caminho canônico, sem pular a página
+  useEffect(() => {
+    if (!brandSlugParam || !brand) return
+    const canonical = shopPath({
+      brand: brand,
+      categorySlug: categorySlugParam,
+      search,
+    })
+    const current = shopPath({
+      brandSlug: brandSlugParam,
+      categorySlug: categorySlugParam,
+      search,
+    })
+    if (canonical !== current) navigate(canonical, { replace: true, preventScrollReset: true })
+  }, [brandSlugParam, brand, categorySlugParam, search, navigate])
+
+  const goFiltered = useCallback((next = {}) => {
+    const path = shopPath({
+      brand: 'brand' in next ? next.brand : brand,
+      category: 'category' in next ? next.category : undefined,
+      categorySlug: 'category' in next ? undefined : categorySlugParam,
+      search: 'search' in next ? next.search : search,
+    })
+    navigate(path, { preventScrollReset: true })
+  }, [brand, categorySlugParam, search, navigate])
 
   // órbita: top 10 com estoque; filtro da loja (Shop) mantém a lista completa
   const orbitBrandsList = useMemo(() => {
@@ -100,8 +138,10 @@ export default function Home() {
     document.documentElement.classList.remove('pz-intro')
     // veio de outra página pelo link "Loja": vai direto para a vitrine
     if (window.location.hash === '#loja') scrollToEl(document.getElementById('loja'))
-    else if (window.location.hash === '#vitrine') scrollToEl(document.getElementById('vitrine'))
-  }, [])
+    else if (window.location.hash === '#vitrine' || brandSlugParam || categorySlugParam) {
+      scrollToEl(document.getElementById('vitrine'))
+    }
+  }, [brandSlugParam, categorySlugParam])
 
   // marca escolhida na órbita: filtra a vitrine; o botão embaixo leva até ela
   const seeBrand = useCallback(() => scrollToEl(shopRef.current), [])
@@ -132,7 +172,7 @@ export default function Home() {
         <ShopIntro
           brands={orbitBrandsList}
           active={brand}
-          onBrand={setBrand}
+          onBrand={(next) => goFiltered({ brand: next })}
           count={shopStatus.count}
           shoeFor={shoeFor}
           countFor={countFor}
@@ -151,10 +191,13 @@ export default function Home() {
           onProductClick={setSelectedProduct}
           brands={brands}
           brand={brand}
-          onBrand={setBrand}
+          onBrand={(next) => goFiltered({ brand: next })}
           onStatus={onShopStatus}
           search={search}
           onClearSearch={clearSearch}
+          categorySlug={categorySlugParam}
+          onShopNav={goFiltered}
+          catalogPending={brandPending}
         />
       </div>
 

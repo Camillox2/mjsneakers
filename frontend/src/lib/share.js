@@ -18,9 +18,8 @@ export function shareText(product) {
 
 // Compartilha pela folha do sistema (celular e alguns navegadores de
 // computador); sem ela, copia o link. Devolve 'shared' | 'copied' | 'cancel' | 'fail'.
-export async function shareProduct(product) {
-  const url = productUrl(product)
-  const data = { title: `${product.name} | Pizantt`, text: shareText(product), url }
+export async function shareLink({ title, text, url }) {
+  const data = { title, text, url }
   if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
     try {
       await navigator.share(data)
@@ -31,4 +30,12 @@ export async function shareProduct(product) {
     }
   }
   return (await copyText(url)) ? 'copied' : 'fail'
+}
+
+export async function shareProduct(product) {
+  return shareLink({
+    title: `${product.name} | Pizantt`,
+    text: shareText(product),
+    url: productUrl(product),
+  })
 }

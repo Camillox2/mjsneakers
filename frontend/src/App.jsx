@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, createContext, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { isStorefrontPath } from './lib/catalogPath'
 import { MotionConfig } from 'framer-motion'
 import Header from './components/Header/Header'
 import Home from './pages/Home/Home'
@@ -350,6 +351,9 @@ function App() {
         <Suspense fallback={pageFallback}>
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/categoria/:categorySlug" element={<Home />} />
+            <Route path="/marca/:brandSlug" element={<Home />} />
+            <Route path="/marca/:brandSlug/categoria/:categorySlug" element={<Home />} />
             <Route path="/produto/:id" element={<Product wishlist={wishlist} onToggleWishlist={toggleWishlist} />} />
             <Route path="/promocoes" element={<Promos />} />
             <Route path="/rastrear" element={<Track />} />
@@ -377,11 +381,11 @@ function App() {
           }}
           onProductClick={(item) => {
             // no início abre o modal; nas outras páginas vai para a página do produto
-            if (location.pathname === '/') setSearchProduct(item)
+            if (isStorefrontPath(location.pathname)) setSearchProduct(item)
             else navigate(`/produto/${item.id}`)
           }}
         />
-        {location.pathname !== '/' && <Footer />}
+        {!isStorefrontPath(location.pathname) && <Footer />}
         <BackToTop />
         <ChatBot />
       </>

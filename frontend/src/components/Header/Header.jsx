@@ -14,6 +14,7 @@ import { useBackToClose } from '../../lib/layers'
 import styles from './Header.module.css'
 import { cachedGet, TTL } from '../../services/cache'
 import { cleanQuery, norm as normText } from '../../utils/search'
+import { isStorefrontPath } from '../../lib/catalogPath'
 
 const brl = (p) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(p)
 const norm = normText
@@ -43,7 +44,7 @@ export default function Header() {
   const searchRef = useRef(null)
   const debounceRef = useRef(null)
   const lastCount = useRef(cartCount)
-  const isHome = location.pathname === '/'
+  const isHome = isStorefrontPath(location.pathname)
 
   // menu do celular: a página para atrás dele, e o voltar do celular fecha
   const closeMenu = useCallback(() => setMenuOpen(false), [])

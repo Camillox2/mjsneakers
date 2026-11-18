@@ -11,6 +11,8 @@ import { MQ, useMedia } from '../../lib/breakpoints'
 import { useScrollLock } from '../../lib/useScrollLock'
 import { useBackToClose } from '../../lib/layers'
 import { useDragScroll } from '../../lib/useDragScroll'
+import { catalogUrl, categorySlugOf, findBySlug, slugify } from '../../lib/catalogPath'
+import ShareButton from '../../components/ShareButton/ShareButton'
 import { norm, normWords } from '../../utils/search'
 import styles from './Shop.module.css'
 
@@ -35,11 +37,12 @@ const finalPrice = (p) => {
 }
 
 // Filtro no próprio navegador, só para as amostras (o backend filtra os reais).
-function filterSamples({ brand, size, minPrice, maxPrice, sort, search }) {
+function filterSamples({ brand, category, size, minPrice, maxPrice, sort, search }) {
   const words = normWords(search)
   let list = GRID_SAMPLES.filter((p) => {
     if (words.length && !words.every((w) => norm(`${p.name} ${p.brand_name}`).includes(w))) return false
     if (brand && !sameBrand(p.brand_name, brand.name)) return false
+    if (category && p.category_id && p.category_id !== category) return false
     if (size && !parseSizes(p.sizes).includes(size)) return false
     if (minPrice && finalPrice(p) < Number(minPrice)) return false
     if (maxPrice && finalPrice(p) > Number(maxPrice)) return false
@@ -51,7 +54,7 @@ function filterSamples({ brand, size, minPrice, maxPrice, sort, search }) {
   return list
 }
 
-export default function Shop({ onProductClick, brands, brand, onBrand, onStatus, search = '', onClearSearch }) {
+export default function Shop({ onProductClick, brands, brand, onBrand, onStatus, search = '', onClearSearch, categorySlug = '', onShopNav, catalogPending = false }) {
   const [products, setProducts] = useState([])
   const [categories, setCategories] = useState([])
   const [page, setPage] = useState(1)
@@ -85,11 +88,33 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
     return () => window.removeEventListener('keydown', onKey)
   }, [sheetOpen, closeFilters])
 
+
+  // a categoria da URL vale na hora (sem esperar o effect), senão a grade
+  // carrega todos os pares por um instante e depois filtra.
+  const foundFromSlug = categorySlug && categories.length ? findBySlug(categories, categorySlug) : null
+  const selectedCategory = foundFromSlug || (!categorySlug && categories.find((c) => c.id === category)) || null
+  const categoryId = categorySlug ? (foundFromSlug ? foundFromSlug.id : null) : category
+  const categoryPending = Boolean(categorySlug) && categories.length === 0
+  const awaitingCatalog = catalogPending || categoryPending
+  const categoryMissing = Boolean(categorySlug) && categories.length > 0 && !foundFromSlug
+
+  useEffect(() => {
+    if (!categorySlug) {
+      if (category != null) setCategory(null)
+      return
+    }
+    if (!foundFromSlug) return
+    if (category !== foundFromSlug.id) setCategory(foundFromSlug.id)
+    if (categorySlugOf(foundFromSlug) !== slugify(categorySlug)) {
+      onShopNav?.({ brand, category: foundFromSlug })
+    }
+  }, [categorySlug, foundFromSlug, category, brand, onShopNav])
+
   const filters = useMemo(
-    () => ({ brand, category, sort, size, minPrice, maxPrice, search }),
-    [brand, category, sort, size, minPrice, maxPrice, search],
+    () => ({ brand, category: categoryId, sort, size, minPrice, maxPrice, search }),
+    [brand, categoryId, sort, size, minPrice, maxPrice, search],
   )
-  const hasFilters = Boolean(brand || category || sort || size || minPrice || maxPrice || search)
+  const hasFilters = Boolean(brand || categoryId || sort || size || minPrice || maxPrice || search)
   const extraFilters = [size, minPrice, maxPrice].filter(Boolean).length
 
   useEffect(() => {
@@ -107,6 +132,13 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
   }, [samples, products.length, onStatus])
 
   useEffect(() => {
+    if (awaitingCatalog) return undefined
+    if (categoryMissing) {
+      setProducts([])
+      setHasMore(false)
+      setLoading(false)
+      return undefined
+    }
     // filtro novo sempre recomeça da página 1
     if (lastFilters.current && lastFilters.current !== filters && page !== 1) {
       lastFilters.current = filters
@@ -139,7 +171,7 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
       try {
         const params = { page, limit: 20 }
         if (brand?.id) params.brand_id = brand.id
-        if (category) params.category_id = category
+        if (categoryId) params.category_id = categoryId
         if (sort) params.sort = sort
         if (minPrice) params.min_price = minPrice
         if (maxPrice) params.max_price = maxPrice
@@ -174,7 +206,7 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
     return () => {
       alive = false
     }
-  }, [page, filters]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, filters, awaitingCatalog, categoryMissing, categoryId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const el = loaderRef.current
@@ -190,16 +222,34 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
   }, [hasMore, loading, samples])
 
   const clear = () => {
-    onClearSearch?.()
-    onBrand(null)
-    setCategory(null)
+    if (onShopNav) onShopNav({ brand: null, category: null, search: '' })
+    else {
+      onClearSearch?.()
+      onBrand(null)
+      setCategory(null)
+    }
     setSort('')
     setSize('')
     setMinPrice('')
     setMaxPrice('')
   }
 
-  const heading = search ? `“${search}”` : brand ? brand.name : 'Todos os pares'
+  const heading = search
+    ? `“${search}”`
+    : brand && selectedCategory
+      ? `${brand.name} · ${selectedCategory.name}`
+      : brand
+        ? brand.name
+        : selectedCategory
+          ? selectedCategory.name
+          : 'Todos os pares'
+
+  useEffect(() => {
+    if (!brand && !selectedCategory) return undefined
+    const prev = document.title
+    document.title = `${heading} | Pizantt`
+    return () => { document.title = prev }
+  }, [brand, selectedCategory, heading])
   const phoneFilters = extraFilters + (sort ? 1 : 0)
   const badgeCount = phone ? phoneFilters : extraFilters
   const doneLabel = loading
@@ -396,6 +446,15 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
               </sup>
             )}
           </h2>
+          {(brand || selectedCategory) && (
+            <ShareButton
+              url={catalogUrl({ brand, category: selectedCategory })}
+              title={`${heading} | Pizantt`}
+              text={`Olha os pares de ${heading} na Pizantt`}
+              className={styles.shareBtn}
+              showText
+            />
+          )}
           {search && (
             <p className={styles.note}>
               <span className={styles.noteTag}>busca</span>
@@ -419,9 +478,9 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
               <button
                 key={c.id ?? 'all'}
                 type="button"
-                className={`${styles.cat} ${category === c.id ? styles.catOn : ''}`}
-                aria-pressed={category === c.id}
-                onClick={() => setCategory(c.id)}
+                className={`${styles.cat} ${categoryId === c.id ? styles.catOn : ''}`}
+                aria-pressed={categoryId === c.id}
+                onClick={() => (onShopNav ? onShopNav({ brand, category: c.id ? c : null }) : setCategory(c.id))}
               >
                 {c.name}
               </button>
@@ -446,6 +505,14 @@ export default function Shop({ onProductClick, brands, brand, onBrand, onStatus,
                 <p className={styles.emptyTitle}>Os pares da {brand.name} chegam com o catálogo de verdade.</p>
                 <p className={styles.emptySub}>Enquanto isso, veja os exemplares que já estão na vitrine.</p>
                 <button type="button" className="pz-btn-ghost" onClick={() => onBrand(null)}>
+                  Ver todos os pares
+                </button>
+              </>
+            ) : categoryMissing ? (
+              <>
+                <p className={styles.emptyTitle}>Não achamos essa categoria.</p>
+                <p className={styles.emptySub}>Confira o link ou veja todos os pares da vitrine.</p>
+                <button type="button" className="pz-btn-ghost" onClick={() => (onShopNav ? onShopNav({ brand, category: null }) : setCategory(null))}>
                   Ver todos os pares
                 </button>
               </>
